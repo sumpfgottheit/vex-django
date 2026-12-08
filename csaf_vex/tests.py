@@ -1,9 +1,13 @@
 """Tests für Parser und NEVRA-Zerlegung (ohne Datenbank)."""
 
+from collections import defaultdict
+from datetime import date
+
 from django.test import SimpleTestCase
 
 from csaf_vex.importer import _is_stub, _resolve, _score, _text, _walk_products
 from csaf_vex.management.commands.check_rpms import parse_nevra
+from csaf_vex.management.commands.cve_stats import RELEASE_RE, _bucket, last_months
 
 
 def _new_format_doc():
@@ -211,3 +215,35 @@ class NevraTest(SimpleTestCase):
     def test_unparseable(self):
         self.assertIsNone(parse_nevra("not-a-package"))
         self.assertIsNone(parse_nevra(""))
+
+
+class CveStatsTest(SimpleTestCase):
+    def test_last_months_order(self):
+        months = last_months(4, today=date(2026, 12, 8))
+        self.assertEqual(
+            months, [(2026, 9), (2026, 10), (2026, 11), (2026, 12)]
+        )
+
+    def test_last_months_cross_year(self):
+        months = last_months(3, today=date(2027, 2, 1))
+        self.assertEqual(months, [(2026, 12), (2027, 1), (2027, 2)])
+
+    def test_bucket_dedups_per_release_stream(self):
+        counts = defaultdict(int)
+        seen = set()
+        _bucket(counts, "CVE-1", date(2026, 10, 5), "9", seen)
+        _bucket(counts, "CVE-1", date(2026, 10, 6), "9", seen)
+        _bucket(counts, "CVE-1", date(2026, 10, 7), "8", seen)
+        _bucket(counts, "CVE-2", date(2026, 11, 1), "9", seen)
+        self.assertEqual(counts[(2026, 10, "9")], 1)
+        self.assertEqual(counts[(2026, 10, "8")], 1)
+        self.assertEqual(counts[(2026, 11, "9")], 1)
+
+    def test_release_re(self):
+        match = RELEASE_RE.search(
+            "Red Hat Enterprise Linux 8.6.0 Extended Update Support"
+        )
+        self.assertEqual(match.group(1), "8")
+        match = RELEASE_RE.search("Red Hat Enterprise Linux 9")
+        self.assertEqual(match.group(1), "9")
+        self.assertIsNone(RELEASE_RE.search("Red Hat OpenShift GitOps 1.20"))

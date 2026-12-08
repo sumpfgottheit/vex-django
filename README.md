@@ -90,11 +90,33 @@ Der Exit-Code ist `1`, wenn RPMs mit offenen CVEs gefunden wurden, sonst `0`
 (skripttauglich für Daily-Checks). NVRA-Eingaben ohne Epoch werden über einen
 epoch-toleranten Regex ebenfalls korrekt gegen die Fix-NEVRAs gematcht.
 
+## Monatliche CVE-Statistik
+
+```bash
+# Standard: RHEL 8 und 9, letzte 24 Monate, nur known_affected, aus der DB
+python manage.py cve_stats
+
+# Varianten
+python manage.py cve_stats --months 12 --products 9
+python manage.py cve_stats --status all        # jede Erwähnung zählen
+python manage.py cve_stats --source api        # direkt gegen die Security Data API
+python manage.py cve_stats --json
+```
+
+Ein CVE zählt pro Release-Strom genau einmal (Dedup über EUS-Streams und
+product_ids hinweg), gebucketet nach dem public_date des CVE. Der API-Modus
+funktioniert ohne eingespielten Feed, filtert aber etwas breiter (u. a. auf
+RHEL basierende Container-Produkte), weshalb DB- und API-Zahlen leicht
+voneinander abweichen können.
+
 ## Besonderheiten
 
 - **Binary RPM aware:** Status pro Binär-RPM statt pro Source-RPM. Binär-RPMs
   ohne verwundbaren Code werden explizit als `known_not_affected` markiert
   (z. B. `vim-minimal`, obwohl der `vim`-SRPM betroffen ist).
+- **Epoch beachten:** VEX-NEVRAs enthalten die Epoch; `rpm -qa` liefert sie
+  standardmäßig nicht. Passendes Format:
+  `rpm -qa --qf "%{NAME}-%{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\n"`
 - **EUS/AUS/TUS/E4S:** Jeder Support-Stream ist ein eigener `product_name`
   im Feed (z. B. `Red Hat Enterprise Linux 9.4 Extended Update Support`,
   CPE `cpe:/o:redhat:rhel_eus:9.4::baseos`). Der Importer löst das Release

@@ -68,3 +68,39 @@ class Product(models.Model):
 
     def __str__(self):
         return f"{self.cve.cve_id}: {self.name} ({self.status})"
+
+
+class Investigation(models.Model):
+    """Ein package_state-Eintrag der Security-Data-API (Fix-Status).
+
+    Genau die CVEs, die noch kein evaluiertes VEX-Dokument haben: Der
+    VEX-Feed kennt keinen 'Under investigation'; erst mit abgeschlossener
+    Bewertung erscheint das Dokument (product_status). Dieses Modell
+    füllt die Lücke mit den fix_state-Aussagen der API ('Under
+    investigation', 'Fix deferred', 'Out of support scope', 'Not
+    affected', ...). Sobald das zugehörige VEX-Dokument importiert
+    wurde, entfernt import_investigations die Zeilen ('promoviert').
+    """
+
+    cve_id = models.CharField(max_length=20, db_index=True)
+    package = models.CharField(max_length=255)
+    release = models.CharField(max_length=255)
+    cpe = models.CharField(max_length=255, blank=True)
+    fix_state = models.CharField(max_length=32)
+    public_date = models.DateTimeField(null=True, blank=True)
+    record = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cve_id", "release", "package"],
+                name="uniq_investigation",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["release", "fix_state"]),
+            models.Index(fields=["package", "fix_state"]),
+        ]
+
+    def __str__(self):
+        return f"{self.cve_id}: {self.package} ({self.fix_state})"

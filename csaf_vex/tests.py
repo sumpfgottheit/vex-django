@@ -3,11 +3,13 @@
 from collections import defaultdict
 from datetime import date
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from csaf_vex.importer import _is_stub, _resolve, _score, _text, _walk_products
 from csaf_vex.management.commands.check_rpms import parse_nevra
 from csaf_vex.management.commands.cve_stats import RELEASE_RE, _bucket, last_months
+from csaf_vex.management.commands.import_investigations import parse_package_state
+from csaf_vex.models import Investigation
 
 
 def _new_format_doc():
@@ -247,3 +249,80 @@ class CveStatsTest(SimpleTestCase):
         match = RELEASE_RE.search("Red Hat Enterprise Linux 9")
         self.assertEqual(match.group(1), "9")
         self.assertIsNone(RELEASE_RE.search("Red Hat OpenShift GitOps 1.20"))
+
+
+class ParsePackageStateTest(SimpleTestCase):
+    RECORD = {
+        "CVE": "CVE-2026-1",
+        "package_state": [
+            {
+                "product_name": "Red Hat Enterprise Linux 8",
+                "fix_state": "Fix deferred",
+                "package_name": "kernel",
+                "cpe": "cpe:/o:redhat:enterprise_linux:8",
+            },
+            {
+                "product_name": "Red Hat Enterprise Linux 9",
+                "fix_state": "Under investigation",
+                "package_name": "kernel",
+                "cpe": "cpe:/o:redhat:enterprise_linux:9",
+            },
+            {
+                "product_name": "Red Hat Enterprise Linux 9",
+                "fix_state": "Not affected",
+                "package_name": "kernel-rt",
+                "cpe": "cpe:/o:redhat:enterprise_linux:9",
+            },
+            {
+                "product_name": "Red Hat OpenShift Container Platform 4",
+                "fix_state": "Affected",
+                "package_name": "kernel",
+                "cpe": "cpe:/o:redhat:enterprise_linux:9",
+            },
+        ],
+    }
+
+    def test_filters_majors_and_extracts_fields(self):
+        rows = parse_package_state(self.RECORD, {"8", "9"})
+        self.assertEqual(len(rows), 3)
+        under = next(r for r in rows if r["fix_state"] == "Under investigation")
+        self.assertEqual(under["package"], "kernel")
+        self.assertEqual(under["release"], "Red Hat Enterprise Linux 9")
+        self.assertEqual(under["cpe"], "cpe:/o:redhat:enterprise_linux:9")
+        # OpenShift-Eintrag wird nicht mitgezählt, obwohl das CPE
+        # 'enterprise_linux:9' enthält: nur der product_name entscheidet.
+        self.assertNotIn(
+            "Red Hat OpenShift Container Platform 4", [r["release"] for r in rows]
+        )
+
+    def test_single_major(self):
+        rows = parse_package_state(self.RECORD, {"8"})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["fix_state"], "Fix deferred")
+
+    def test_empty_and_missing(self):
+        self.assertEqual(parse_package_state({}, {"8", "9"}), [])
+        self.assertEqual(
+            parse_package_state({"package_state": None}, {"8", "9"}), []
+        )
+
+
+class InvestigationModelTest(TestCase):
+    def test_roundtrip_and_unique_constraint(self):
+        Investigation.objects.update_or_create(
+            cve_id="CVE-2026-1",
+            release="Red Hat Enterprise Linux 9",
+            package="kernel",
+            defaults={"fix_state": "Under investigation"},
+        )
+        # Zweiter Lauf: Status aktualisiert statt dupliziert.
+        Investigation.objects.update_or_create(
+            cve_id="CVE-2026-1",
+            release="Red Hat Enterprise Linux 9",
+            package="kernel",
+            defaults={"fix_state": "Fix deferred"},
+        )
+        self.assertEqual(Investigation.objects.count(), 1)
+        self.assertEqual(
+            Investigation.objects.get().fix_state, "Fix deferred"
+        )

@@ -109,6 +109,34 @@ funktioniert ohne eingespielten Feed, filtert aber etwas breiter (u. a. auf
 RHEL basierende Container-Produkte), weshalb DB- und API-Zahlen leicht
 voneinander abweichen können.
 
+## Under investigation: Fix-Status vor der VEX-Evaluation
+
+Der VEX-Feed enthält erst CVEs mit abgeschlossener Bewertung. Die Security
+Data API führt dagegen pro Release-Strom einen `fix_state` (`Under
+investigation`, `Fix deferred`, `Out of support scope`, `Not affected`,
+...). `import_investigations` macht diese Lücke sichtbar:
+
+```bash
+# Standard: letzte 14 Tage, RHEL 8 und 9
+python manage.py import_investigations
+
+# Varianten
+python manage.py import_investigations --days 30 --products 9
+python manage.py import_investigations --max-details 500   # Einzelabrufe begrenzen
+python manage.py import_investigations --json
+```
+
+Ablauf: jüngste CVEs über den Listen-Endpoint sammeln, alle überspringen,
+die bereits als VEX-Dokument in der DB sind, für den Rest das Detail-Record
+abrufen und dessen `package_state`-Zeilen in `Investigation` speichern. Sobald
+Red Hat evaluiert hat, entfernt der nächste Lauf die Zeilen (promoviert):
+das VEX-Dokument ersetzt sie.
+
+Hinweis: `package_state` ist im Listen-Endpoint der API unzuverlässig (oft
+`null`, obwohl das Detail-Record Daten trägt), deshalb fragt das Command
+jedes CVE einzeln ab. `--max-details` (Standard 200) begrenzt die Abrufe,
+auch an Bulk-Tagen.
+
 ## Besonderheiten
 
 - **Binary RPM aware:** Status pro Binär-RPM statt pro Source-RPM. Binär-RPMs

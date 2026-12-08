@@ -1,0 +1,2 @@
+# Ruff-Konfiguration: bewusst klein halten.
+line-length = 100

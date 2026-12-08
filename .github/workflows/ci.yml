@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check csaf_vex
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Models validieren: Migrationen generieren, gegen SQLite migrieren,
+      # Systemcheck und Testlauf (Parser-/NEVRA-Tests ohne DB-Zugriff).
+      - run: PYTHONPATH=. django-admin makemigrations csaf_vex --settings=ci_settings
+      - run: PYTHONPATH=. django-admin migrate --settings=ci_settings
+      - run: PYTHONPATH=. django-admin check --settings=ci_settings
+      - run: PYTHONPATH=. django-admin test csaf_vex --settings=ci_settings

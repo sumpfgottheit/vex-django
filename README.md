@@ -41,7 +41,7 @@ INSTALLED_APPS = [
 python manage.py migrate
 ```
 
-## Verwendung
+## Feed-Import
 
 ```bash
 # Erstimport: entpackter tar.zst-Snapshot (oder Feed-Ordner)
@@ -58,14 +58,43 @@ python manage.py import_vex /pfad/zum/feed \
 Der Import ist idempotent: Bereits bekannte CVEs mit identischem SHA-256
 werden übersprungen; geänderte Dokumente werden atomar neu aufgebaut.
 
+## Host-Abgleich: rpm -qa gegen die Datenbank
+
+Auf dem Host die installierten RPMs erfassen (Epoch nicht vergessen, die
+VEX-NEVRAs enthalten sie):
+
+```bash
+rpm -qa --qf "%{NAME}-%{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\n" > /tmp/rpms.txt
+```
+
+Dann gegen die Datenbank prüfen:
+
+```bash
+python manage.py check_rpms /tmp/rpms.txt --release "Enterprise Linux 9"
+# oder für einen EUS-Host:
+python manage.py check_rpms /tmp/rpms.txt --release "Extended Update Support"
+# maschinenlesbar:
+python manage.py check_rpms /tmp/rpms.txt --release "Enterprise Linux 9" --json
+```
+
+Klassifizierung pro RPM:
+
+- `affected`: für den Stream liegen offene CVEs vor (`known_affected` auf
+  Komponentenebene). Offene CVEs schlagen alles: ein RPM kann gleichzeitig
+  einige CVEs fixen und für andere noch offen sein.
+- `fixed`: exakte NEVRA als Fix geführt (die Ausgabe listet die gefixten CVEs)
+- `not_affected`: explizit als `known_not_affected` markiert
+- `no_statement`: keine Aussage in der Datenbank
+
+Der Exit-Code ist `1`, wenn RPMs mit offenen CVEs gefunden wurden, sonst `0`
+(skripttauglich für Daily-Checks). NVRA-Eingaben ohne Epoch werden über einen
+epoch-toleranten Regex ebenfalls korrekt gegen die Fix-NEVRAs gematcht.
+
 ## Besonderheiten
 
 - **Binary RPM aware:** Status pro Binär-RPM statt pro Source-RPM. Binär-RPMs
   ohne verwundbaren Code werden explizit als `known_not_affected` markiert
   (z. B. `vim-minimal`, obwohl der `vim`-SRPM betroffen ist).
-- **Epoch beachten:** VEX-NEVRAs enthalten die Epoch; `rpm -qa` liefert sie
-  standardmäßig nicht. Passendes Format:
-  `rpm -qa --qf "%{NAME}-%{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}\n"`
 - **EUS/AUS/TUS/E4S:** Jeder Support-Stream ist ein eigener `product_name`
   im Feed (z. B. `Red Hat Enterprise Linux 9.4 Extended Update Support`,
   CPE `cpe:/o:redhat:rhel_eus:9.4::baseos`). Der Importer löst das Release
@@ -79,6 +108,19 @@ werden übersprungen; geänderte Dokumente werden atomar neu aufgebaut.
   vereinfachte VEX-Format (kein `product_family`/`architecture`-Nesting,
   standardisierte product_ids) aktiv. Der Parser verarbeitet beide
   Baumformen.
+
+## Entwicklung
+
+```bash
+pip install -r requirements.txt ruff
+PYTHONPATH=. django-admin makemigrations csaf_vex --settings=ci_settings
+PYTHONPATH=. django-admin migrate --settings=ci_settings
+PYTHONPATH=. django-admin test csaf_vex --settings=ci_settings
+ruff check csaf_vex
+```
+
+CI läuft über GitHub Actions (`.github/workflows/ci.yml`): Ruff-Lint plus
+Model-Validierung und Testlauf gegen SQLite mit den `ci_settings`.
 
 ## Beispiel-Queries
 
